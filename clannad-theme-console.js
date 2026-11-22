@@ -709,7 +709,7 @@
   // 嵌入模式下只铺壁纸 + 磨砂玻璃 + 去白引擎，不建主题切换器、不做粒子动效（省性能）。
   var EMBED = !!window.__WBX_EMBED__;
 
-  var state = { style: null, ambient: null, fx: null, bar: null, mo: null, queueLift: -1 };
+  var state = { style: null, ambient: null, fx: null, bar: null, mo: null, queueLift: -1, stopRotate: null };
 
   // ⚠️ 必须按 DOM 全量清扫，不能只 remove state.fx（11/12 修复"多个粒子叠在一起"）：
   // 主题每次注入都是一个全新 IIFE，state 是各自闭包里的局部变量。旧实例被新实例取代时，
@@ -1822,6 +1822,9 @@
       }
     }
     function stopRotate() { setRotate(0); }
+    // 暴露给 restore()：stopRotate/setRotate 都是 start() 内的局部函数，restore() 在
+    // start() 外的作用域里直接调用会 ReferenceError（11/22「点还原没反应」根因）。
+    state.stopRotate = stopRotate;
 
     if (!EMBED && bar) {
       var savedMin = 0;
@@ -1919,7 +1922,9 @@
 
   // 恢复原主题：只停用皮肤效果，切换器面板保留，随时可再切回来
   function restore() {
-    stopRotate();
+    // 用 start() 暴露的钩子停轮播；旧实例/未初始化时优雅跳过，避免 ReferenceError
+    // 中断整个还原流程（曾导致点 ↺ 无反应、皮肤关不掉）。
+    try { if (typeof state.stopRotate === 'function') state.stopRotate(); } catch (err) {}
     clearFx();
     if (state.ambient) { state.ambient.remove(); state.ambient = null; }
     // 全量清玻璃层（getElementById 只删第一个，跨代际残留会留在 DOM 上）

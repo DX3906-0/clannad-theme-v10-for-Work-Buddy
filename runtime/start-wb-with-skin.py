@@ -286,11 +286,14 @@ def inject_target(wb_cdp, t, tag, theme_key='fuko', host_active=True):
             pass
 
 
-def inject_theme(port, watch_seconds=10800):
+def inject_theme(port, watch_seconds=0):
     """注入主题到主窗口 + 所有远程网页 iframe，并守护扫描新出现的 target。
     资料库/专家/技能/连接器/自动化/更多等页面都是懒创建的 iframe：用户点到才创建，
     单次注入必然漏掉，必须长时守护补注；否则这些页面永远是原生白底。
-    守护空闲后自动降频（20s 一次轻量 HTTP 探测），开销可忽略。"""
+    守护空闲后自动降频（20s 一次轻量 HTTP 探测），开销可忽略。
+    默认 watch_seconds=0 表示永久守护：此前默认 10800s(3h) 到期后脚本直接退出、
+    不自重启，应用随后重启就没人注入 → 皮肤消失（11-20/11-22 两次）。
+    仅在显式设置 WB_GUARD_SECONDS>0 时才启用超时（调试/一次性场景）。"""
     log(f'开始注入，端口={port}')
     try:
         wb_cdp = load_wb_cdp(port)
@@ -359,10 +362,14 @@ def inject_theme(port, watch_seconds=10800):
         activate_intent()
         sweep()
 
-        log(f'进入守护扫描（最长 {watch_seconds}s，空闲后降频至 20s）...')
-        deadline = time.time() + watch_seconds
+        if watch_seconds > 0:
+            log(f'进入守护扫描（最长 {watch_seconds}s，空闲后降频至 20s）...')
+            deadline = time.time() + watch_seconds
+        else:
+            log('进入守护扫描（永久守护，空闲后降频至 20s）...')
+            deadline = None
         fast_until = time.time() + 90      # 启动后 90s 内高频扫描，覆盖连续切页操作
-        while time.time() < deadline:
+        while deadline is None or time.time() < deadline:
             time.sleep(4 if time.time() < fast_until else 20)
             if not check_wb_running(get_cdp_port()):
                 log('WorkBuddy 已退出，守护结束')
@@ -404,7 +411,7 @@ def main():
             return 1
         log(f'WorkBuddy 已启动，端口={port}')
 
-    watch = int(os.environ.get('WB_GUARD_SECONDS', '10800'))
+    watch = int(os.environ.get('WB_GUARD_SECONDS', '0'))
     ok = inject_theme(port, watch)
     if ok:
         log('✅ 主题已注入! 请查看 WorkBuddy 是否显示皮肤（必要时刷新页面）')
