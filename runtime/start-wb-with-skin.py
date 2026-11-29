@@ -169,6 +169,22 @@ def load_wb_cdp(port):
     spec = importlib.util.spec_from_file_location('wb_cdp', CDP_SCRIPT)
     wb_cdp = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(wb_cdp)
+
+    # ⚠️ wb-cdp.py 的 connect() 在 target 已销毁时 raise 的是 SystemExit（不是 Exception）。
+    # 本文件所有保护都是 except Exception，接不住它 → 穿透 inject_target / sweep / 守护循环 /
+    # main，进程无任何日志直接退出。触发场景：用户关窗口的瞬间守护正在巡检，list_targets
+    # 刚列出该 target，下一步 connect 时它已消失（11-26、11-28 两次守护死亡的共同特征）。
+    # 守护一死，之后渲染进程一重载皮肤就没人补注 → 「时间一长皮肤自己消失」。
+    # 这里统一把 SystemExit 转成普通异常，让各调用点现有的 except 自然接住。
+    _raw_connect = wb_cdp.connect
+
+    def _safe_connect(target_id):
+        try:
+            return _raw_connect(target_id)
+        except SystemExit as e:
+            raise RuntimeError(str(e) or 'target not found') from None
+
+    wb_cdp.connect = _safe_connect
     return wb_cdp
 
 
@@ -359,8 +375,13 @@ def inject_theme(port, watch_seconds=0):
                     injected_any = True
             return injected_any
 
-        activate_intent()
-        sweep()
+        # 启动期的首次注入出错也不退出进程：照样进入守护循环，后续轮次自动补注
+        # （此前任一异常都会让外层 return False → 进程退出 → 皮肤此后无人注入）
+        for _init in (activate_intent, sweep):
+            try:
+                _init()
+            except BaseException as e:
+                log(f'启动期注入异常(已忽略，交给守护循环重试): {type(e).__name__}: {str(e)[:200]}')
 
         if watch_seconds > 0:
             log(f'进入守护扫描（最长 {watch_seconds}s，空闲后降频至 20s）...')
@@ -369,20 +390,33 @@ def inject_theme(port, watch_seconds=0):
             log('进入守护扫描（永久守护，空闲后降频至 20s）...')
             deadline = None
         fast_until = time.time() + 90      # 启动后 90s 内高频扫描，覆盖连续切页操作
+        # 探测连续失败计数：单次失败不再判定「已退出」。本机出现过动态端口耗尽(WinError 10048)、
+        # 系统繁忙导致 1s 超时等瞬时失败，旧逻辑一次失败就永久退出守护，属于误杀。
+        miss_limit = 5
+        misses = 0
         while deadline is None or time.time() < deadline:
             time.sleep(4 if time.time() < fast_until else 20)
-            if not check_wb_running(get_cdp_port()):
-                log('WorkBuddy 已退出，守护结束')
-                break
+            try:
+                if check_wb_running(get_cdp_port()):
+                    misses = 0
+                else:
+                    misses += 1
+                    if misses >= miss_limit:
+                        log(f'WorkBuddy 已退出（连续 {misses} 次探测无响应），守护结束')
+                        break
+            except BaseException as e:
+                log(f'探测 WorkBuddy 状态异常: {type(e).__name__}: {e}')
             try:
                 if sweep():
                     fast_until = time.time() + 90   # 有新页面注入成功，回到高频档
-            except Exception as e:
-                log(f'守护扫描异常: {e}')
+            # BaseException：守护是永久进程，任何单轮错误都只记录、不退出
+            # （此前 except Exception 接不住 SystemExit，一次 target 竞态就杀死整个守护）
+            except BaseException as e:
+                log(f'守护扫描异常(已忽略，继续守护): {type(e).__name__}: {str(e)[:200]}')
         log(f'守护结束，累计成功注入 {ok_count} 次')
         return ok_count > 0
-    except Exception as e:
-        log(f'注入异常: {e}')
+    except BaseException as e:
+        log(f'注入异常: {type(e).__name__}: {e}')
         import traceback
         traceback.print_exc()
     return False
