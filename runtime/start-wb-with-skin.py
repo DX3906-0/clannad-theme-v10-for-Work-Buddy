@@ -6,6 +6,7 @@ import sys
 import time
 import json
 import urllib.request
+from urllib.parse import urlsplit
 
 # ---------------------------------------------------------------- 路径配置
 # 全部自动探测，无需改代码即可在其他机器上跑。任一变量都可用环境变量覆盖：
@@ -192,9 +193,23 @@ def is_remote_page(url):
     """真正的远程网页 iframe（资料库/专家/技能/连接器/自动化/更多，均来自 workbuddy.cn）。
     内联文档（about:srcdoc / about:blank / blob: / data:）是智能体 widget（流程图/图表）的
     内容容器，绝不能注入：铺上 #wbx-glass 壁纸后卡片内部会被壁纸盖住，用户看到的就是
-    「AI 输出的流程图被渲染成壁纸」（9/17 根因：此前把「所有 iframe」都当成远程网页）。"""
-    u = (url or '').strip().lower()
-    return u.startswith('http://') or u.startswith('https://')
+    「AI 输出的流程图被渲染成壁纸」（9/17 根因：此前把「所有 iframe」都当成远程网页）。
+    ⚠️ 11/29：loopback（127.0.0.1/localhost）的 http iframe 不是远程网页，是应用内置的本地
+    文档预览（markdown-shared-guest / miora-viewer 等）。此前只看协议就把它们当远程页 →
+    主题脚本在 loopback 里按守卫「清理后早退」并把 __WBX_INJECTED__ 置空 → 守护每轮都判定
+    「尚未注入」→ 每 20 秒重传一遍 4MB 主题脚本（日志里 miora-viewer 一次会话重复注入数十次）。
+    主题脚本自身 11/3 已有同款 loopback 守卫，这里对齐。"""
+    u = (url or '').strip()
+    low = u.lower()
+    if not (low.startswith('http://') or low.startswith('https://')):
+        return False
+    try:
+        host = (urlsplit(u).hostname or '').lower().rstrip('.')   # 去尾点：'localhost.' 与 'localhost' 等效
+    except Exception:
+        return False
+    if host in ('127.0.0.1', 'localhost', '::1', '0.0.0.0') or host.endswith('.localhost'):
+        return False
+    return True
 
 
 def purge_inline_iframe(wb_cdp, t, tag, url):
