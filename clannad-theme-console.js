@@ -337,11 +337,12 @@
     + '  background: color-mix(in srgb, color-mix(in srgb, var(--wbx-accent, #d96a92) 22%, var(--wbx-panel, rgba(255,255,255,.58))) 42%, transparent) !important;'
     + '  backdrop-filter: blur(14px) saturate(1.1) !important;'
     + '  -webkit-backdrop-filter: blur(14px) saturate(1.1) !important; }'
-    // 用户自己的消息气泡也改为柔和白色虚化，与主对话区风格统一
+    // 用户消息气泡：保留半透明白玻璃外观，但不再叠加实时 backdrop blur。
+    // #wbx-glass 已提供预模糊壁纸；气泡上的第二次 backdrop-filter 是重复采样，滚动长会话时尤其贵。
     + 'body.wbx-active .cr-self-bubble:not(.detail-panel *) {'
     + '  background: rgba(255,255,255,.62) !important;'
     + '  border: 1px solid rgba(255,255,255,.55); border-radius: 16px;'
-    + '  backdrop-filter: blur(6px) saturate(1.05); -webkit-backdrop-filter: blur(6px) saturate(1.05);'
+    + '  backdrop-filter: none !important; -webkit-backdrop-filter: none !important;'
     + '  box-shadow: 0 8px 22px -14px rgba(80,40,70,.22), inset 0 1px 0 rgba(255,255,255,.7); }'
     // 设置弹窗内的表单输入框：应用原生纯白 (rgb 255,255,255) 与弹窗 56% 主题玻璃底反差生硬
     // （9/12 用户反馈「接口地址/模型名称/输入输出的输入框都是白色的」）。
@@ -360,17 +361,25 @@
     + '  background: color-mix(in srgb, var(--wbx-panel, rgba(255,255,255,.42)) 38%, transparent) !important;'
     + '  backdrop-filter: blur(14px) saturate(1.1);'
     + '  -webkit-backdrop-filter: blur(14px) saturate(1.1); }'
-    // 工具调用展开内容块：白色虚化，消除突兀的纯灰块
+    // 工具调用展开内容块：保留半透明白色卡片，但取消实时 backdrop blur。
+    // #wbx-glass 已预模糊整列壁纸；12 个 731×186~300px 的工具卡各自再 backdrop-filter:blur(14px)
+    // 等于重复读取/模糊背后画面，长会话下是 GPU 合成大头。纯色半透底保留原有层次和可读性。
     + 'body.wbx-active .cr-tool-exp__content:not(.detail-panel *) {'
-    + '  background: rgba(255,255,255,.42) !important;'
-    + '  backdrop-filter: blur(14px) saturate(1.1);'
-    + '  -webkit-backdrop-filter: blur(14px) saturate(1.1); }'
-    // 对话内的代码块：原为纯白，改为轻度白色虚化，保持语法可读性同时与整体磨砂风格统一
+    + '  background: rgba(255,255,255,.50) !important;'
+    + '  backdrop-filter: none !important;'
+    + '  -webkit-backdrop-filter: none !important; }'
+    // 对话内代码块：保留近白底保证代码可读，不重复模糊壁纸。
     + 'body.wbx-active .cr-code-like-box:not(.detail-panel *),'
     + 'body.wbx-active .cr-code-like-box__header:not(.detail-panel *) {'
     + '  background: rgba(255,255,255,.9) !important;'
-    + '  backdrop-filter: blur(8px) saturate(1.05);'
-    + '  -webkit-backdrop-filter: blur(8px) saturate(1.05); }'
+    + '  backdrop-filter: none !important;'
+    + '  -webkit-backdrop-filter: none !important; }'
+    // 对话内表格：frostable 原先给每个大 scroller 写 inline blur(12px)；底层玻璃已模糊壁纸，
+    // 表格只保留可读的半透明主题底，不再创建大面积独立 backdrop-filter 合成面。
+    + 'body.wbx-active .cr-table-block__scroller:not(.detail-panel *) {'
+    + '  background-color: color-mix(in srgb, var(--wbx-panel, rgba(255,255,255,.58)) 72%, transparent) !important;'
+    + '  backdrop-filter: none !important;'
+    + '  -webkit-backdrop-filter: none !important; }'
     + '#wbx-ambient { position: fixed; z-index: -1; inset: 0; pointer-events: none;'
     + '  background-size: cover; background-position: center; background-repeat: no-repeat;'
     + '  filter: saturate(1.15) contrast(1.05);'
@@ -434,7 +443,7 @@
     + ''
     + '  border: 1px solid rgba(255,255,255,.55); border-radius: 16px; padding: 10px 16px;'
     + '  width: fit-content; max-width: 100%;'
-    + '  backdrop-filter: blur(6px) saturate(1.05); -webkit-backdrop-filter: blur(6px) saturate(1.05);'
+    + '  backdrop-filter: none !important; -webkit-backdrop-filter: none !important;'
     + '  box-shadow: 0 8px 22px -14px rgba(80,40,70,.22), inset 0 1px 0 rgba(255,255,255,.7); }'
     // 输入框（对话框）主体：之前是 30% 纯白底，在壁纸主题下就是个「白框」。改为极低主题色 + 轻磨砂，让壁纸透出、保留轮廓与可读性
     + 'body.wbx-active .cr-input-container {'
@@ -1227,6 +1236,18 @@
   }
   function frostable(el) {
     if (!el || el.nodeType !== 1) return false;
+    // 对话内容卡片使用静态半透明底，不运行逐卡 backdrop-filter：底层 #wbx-glass 已经预模糊壁纸，
+    // 再给每张工具卡/表格/代码块实时采样模糊属于重复合成。尤其避免 frostWhites 在表格 scroller 上
+    // 重新写 inline blur。旧版若已写入 frost 样式，顺手清除它自己打标的 inline 残留。
+    if (el.matches && el.matches('.cr-tool-exp__content,.cr-table-block__scroller,.cr-self-bubble,.cr-code-like-box,.cr-code-like-box__header,.cr-text-block,.assistant-message')) {
+      if (el.getAttribute('data-wbx-frost') === '1') {
+        el.style.removeProperty('background-color');
+        el.style.removeProperty('backdrop-filter');
+        el.style.removeProperty('-webkit-backdrop-filter');
+        el.removeAttribute('data-wbx-frost');
+      }
+      return false;
+    }
     // 注意：不要用 'data-wbx-frost=1' 早退——freezeWhites 在不同 freezeWhites 轮次 / 不同
     // 代际 (GEN) 之间可能被 tame 清过 inline background。如果早退，会让"曾经写过但被清
     // 掉"或"跨代际被新 GEN 抢了样式"的大白块永久不能重新被喂主题色透底。
