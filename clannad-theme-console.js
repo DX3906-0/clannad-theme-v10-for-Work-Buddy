@@ -588,7 +588,20 @@
     // 侧栏通透模式：UI 底衬近乎全透让人物完全显露，改用白色描边光晕保证文字在立绘上仍可读
     + 'body.wbx-active .conversation-sidebar, body.wbx-active .conversation-sidebar * { text-shadow: 0 0 3px rgba(255,255,255,.95), 0 0 7px rgba(255,255,255,.70), 0 1px 2px rgba(255,255,255,.9); }'
     + 'body.wbx-active .conversation-sidebar section, body.wbx-active .conversation-sidebar nav, body.wbx-active .conversation-sidebar ul, body.wbx-active .conversation-sidebar header, body.wbx-active .conversation-sidebar [class*="tab"], body.wbx-active .conversation-sidebar [class*="Tab"] { background: transparent !important; }'
-    + 'body.wbx-active .conversation-sidebar svg, body.wbx-active .conversation-sidebar [class*="icon"], body.wbx-active .conversation-sidebar [class*="Icon"], body.wbx-active .conversation-sidebar img { filter: drop-shadow(0 0 3px rgba(255,255,255,.95)) drop-shadow(0 0 6px rgba(255,255,255,.65)); }'
+    // 图标白色光晕：为壁纸上的可读性而加。⚠️ 11/30 性能：drop-shadow 会强制元素离屏光栅化，
+    // 且这里是**两层** drop-shadow；原规则用通配命中侧栏 158 个元素（其中 118 个是会话条目内
+    // 平时不显示的 hover 按钮），实测占核显 3D 约 10.7 个百分点。改为：只给「常显图标」加
+    // 单层光晕，会话条目内的按钮不加（它们悬停时才出现，且悬停时该条目自身已有白色高光底，
+    // 不需要描边）——实测 158→40 个带滤镜元素，3D 降 8.3 个百分点。
+    + 'body.wbx-active .conversation-sidebar svg:not(.conversation-item svg),'
+    + 'body.wbx-active .conversation-sidebar img:not(.conversation-item img),'
+    + 'body.wbx-active .conversation-sidebar [class*="icon"]:not(.conversation-item [class*="icon"]),'
+    + 'body.wbx-active .conversation-sidebar [class*="Icon"]:not(.conversation-item [class*="Icon"])'
+    + ' { filter: drop-shadow(0 0 3px rgba(255,255,255,.92)); }'
+    + 'body.wbx-active .conversation-sidebar .conversation-item svg,'
+    + 'body.wbx-active .conversation-sidebar .conversation-item [class*="icon"],'
+    + 'body.wbx-active .conversation-sidebar .conversation-item [class*="Icon"],'
+    + 'body.wbx-active .conversation-sidebar .conversation-item img { filter: none; }'
 
     // 侧栏完全透明：立绘与壁纸必须无遮挡透出（用户明确要求）。
     // 侧栏底部的 user-menu-trigger-wrapper / wb-slot--closable-wrap 带 "wrap" 词根，被上方
