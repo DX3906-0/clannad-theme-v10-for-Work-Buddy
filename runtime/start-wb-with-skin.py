@@ -5,6 +5,7 @@ import os
 import sys
 import time
 import json
+import socket
 import urllib.request
 from urllib.parse import urlsplit
 
@@ -437,7 +438,33 @@ def inject_theme(port, watch_seconds=0):
     return False
 
 
+# 单实例锁：桌面快捷方式被多次点击时，不允许多个常驻守护同时注入、互相清理 DOM。
+# 多个守护会交错执行「清样式/重建玻璃层」，表现为模糊层持续闪烁（12/1 实测 4 个实例）。
+# 独占本机回环端口，随进程退出自动释放；与 skin-watchdog 使用的 47311 不冲突。
+_SINGLETON_SOCKET = None
+_SINGLETON_PORT = 47312
+
+
+def acquire_singleton():
+    global _SINGLETON_SOCKET
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind(('127.0.0.1', _SINGLETON_PORT))
+        sock.listen(1)
+    except OSError as e:
+        try:
+            sock.close()
+        except Exception:
+            pass
+        log(f'已有主题注入守护运行（端口 {_SINGLETON_PORT} 被占用），本实例退出: {e}')
+        return False
+    _SINGLETON_SOCKET = sock
+    return True
+
+
 def main():
+    if not acquire_singleton():
+        return 0
     log('=' * 40)
     log('WorkBuddy 启动并注入 Clannad 主题')
     log('=' * 40)
