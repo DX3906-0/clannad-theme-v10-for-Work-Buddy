@@ -190,8 +190,20 @@ def load_wb_cdp(port):
     return wb_cdp
 
 
+def is_loopback_http_url(url):
+    """本机预览服务 URL（PDF/Markdown/产物预览），不能当成 WorkBuddy 页面注入主题。"""
+    u = (url or '').strip()
+    if not (u.lower().startswith('http://') or u.lower().startswith('https://')):
+        return False
+    try:
+        host = (urlsplit(u).hostname or '').lower().rstrip('.')
+    except Exception:
+        return False
+    return host in ('127.0.0.1', 'localhost', '::1', '0.0.0.0') or host.endswith('.localhost')
+
+
 def is_remote_page(url):
-    """真正的远程网页 iframe（资料库/专家/技能/连接器/自动化/更多，均来自 workbuddy.cn）。
+    """真正的远程网页 iframe（资料库/专家/技能/连接器/自动化/更多，均为 workbuddy.cn）。
     内联文档（about:srcdoc / about:blank / blob: / data:）是智能体 widget（流程图/图表）的
     内容容器，绝不能注入：铺上 #wbx-glass 壁纸后卡片内部会被壁纸盖住，用户看到的就是
     「AI 输出的流程图被渲染成壁纸」（9/17 根因：此前把「所有 iframe」都当成远程网页）。
@@ -248,10 +260,56 @@ def purge_inline_iframe(wb_cdp, t, tag, url):
             pass
 
 
+_LOCAL_PREVIEW_RELOAD_AT = {}
+
+
+def purge_loopback_page(wb_cdp, t, url):
+    """loopback 顶层页是本地 PDF/文档预览，不是 WorkBuddy UI，绝不注入主题。
+    旧版守护曾把 http://127.0.0.1:39099/static/pdf/pc.html 当普通 page 注入，
+    主题的通用 [class*=overlay] 规则命中 PDF 的 .overlay-canvas → blur(14px)，
+    导致右侧 PDF 产物整页发糊。
+    若页面已有主题残留，reload 一次恢复其原始文档 CSS；对同 URL 设置冷却，避免重复刷新。
+    """
+    title = (t.get('title') or '')[:50]
+    url_key = (url or '').split('?', 1)[0]
+    try:
+        ws, _ = wb_cdp.connect(t['id'])
+    except Exception as e:
+        log(f'[local-preview][{title}] 连接失败，跳过注入: {e}')
+        return 'skip'
+    try:
+        poisoned = wb_cdp.evaluate(ws, """(function(){
+          return !!(window.__WBX_INJECTED__ || document.body.classList.contains('wbx-active') ||
+                    document.querySelector('style[data-wbx="theme"]') || document.getElementById('wbx-glass'));
+        })()""")
+        if str(poisoned).strip().lower() not in ('true', '1'):
+            return 'skip'
+        now = time.monotonic()
+        last = _LOCAL_PREVIEW_RELOAD_AT.get(url_key, 0)
+        if now - last < 15:
+            return 'skip'
+        _LOCAL_PREVIEW_RELOAD_AT[url_key] = now
+        ws.call('Page.reload', {'ignoreCache': False})
+        log(f'[local-preview][{title}] 检测到主题残留，已刷新恢复原生预览；后续不再注入 url={url_key[:100]}')
+        return 'purged'
+    except Exception as e:
+        log(f'[local-preview][{title}] 清理异常，停止注入: {e}')
+        return 'fail'
+    finally:
+        try:
+            ws.close()
+        except Exception:
+            pass
+
+
 def inject_target(wb_cdp, t, tag, theme_key='fuko', host_active=True):
     title = (t.get('title') or '')[:30]
     url = (t.get('url') or '')
     is_iframe = t.get('type') == 'iframe'
+    # loopback 顶层 page（尤其本机 PDF viewer）也是原生预览，不可按普通页面注入；
+    # 旧主题会把 PDF 的 overlay-canvas 误当弹层磨砂，直接将整份 PDF 模糊。
+    if not is_iframe and t.get('type') == 'page' and is_loopback_http_url(url):
+        return purge_loopback_page(wb_cdp, t, url)
     # ⚠️ 只有 http(s) 远程页才算「嵌入页」；about:srcdoc 等内联 iframe 是智能体 widget 的内容
     # 容器，一律只清理不注入（9/17「流程图被渲染成壁纸」根因）。
     if is_iframe and not is_remote_page(url):
